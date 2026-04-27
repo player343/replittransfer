@@ -91,7 +91,7 @@ const TIER_PREFIX_ALIASES: Record<string, string> = {
 function expandQueries(query: string): string[] {
   const trimmed = query.trim();
   if (!trimmed) return [];
-  const variants = new Set<string>([trimmed]);
+  const variants: string[] = [];
 
   const firstSpace = trimmed.search(/\s/);
   if (firstSpace > 0) {
@@ -99,15 +99,16 @@ function expandQueries(query: string): string[] {
     const rest = trimmed.slice(firstSpace + 1).trim();
     const expanded = TIER_PREFIX_ALIASES[head];
     if (expanded && rest) {
-      variants.add(`${expanded} ${rest}`);
+      variants.push(`${expanded} ${rest}`);
     }
   } else {
     const head = trimmed.toLowerCase();
     const expanded = TIER_PREFIX_ALIASES[head];
-    if (expanded) variants.add(expanded);
+    if (expanded) variants.push(expanded);
   }
 
-  return [...variants];
+  if (!variants.includes(trimmed)) variants.push(trimmed);
+  return variants;
 }
 
 function findItemInternal(query: string): Item | null {

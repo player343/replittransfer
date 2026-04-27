@@ -15,7 +15,6 @@ const TIER_COLORS: Record<string, ColorResolvable> = {
   Ancient: 0x9b59b6,
   Vintage: 0xe67e22,
   Unique: 0x1abc9c,
-  Godly: 0xf1c40f,
   Legendary: 0x3498db,
   Pet: 0x2ecc71,
   Set: 0xe91e63,
@@ -44,7 +43,7 @@ function fmt(n: number): string {
 }
 
 export function buildItemEmbed(item: Item): EmbedBuilder {
-  const color = TIER_COLORS[item.tier] ?? 0x95a5a6;
+  const color = TIER_COLORS[item.tier];
   const valueStr =
     item.rangeLow != null && item.rangeHigh != null && item.rangeHigh !== item.rangeLow
       ? `\`${fmt(item.value)}\`  _(range ${fmt(item.rangeLow)} – ${fmt(item.rangeHigh)})_`
@@ -56,8 +55,9 @@ export function buildItemEmbed(item: Item): EmbedBuilder {
 
   const embed = new EmbedBuilder()
     .setTitle(item.name)
-    .setColor(color)
-    .setDescription(`**${item.rarity}** • ${item.type}${item.tier ? ` • ${item.tier}` : ""}`)
+    .setDescription(`**${item.rarity}** • ${item.type}${item.tier ? ` • ${item.tier}` : ""}`);
+  if (color !== undefined) embed.setColor(color);
+  embed
     .addFields(
       { name: "Value", value: valueStr, inline: true },
       { name: "Trend", value: trendStr, inline: true },
@@ -176,7 +176,7 @@ export function buildListEmbed(
   page: number,
   query?: string,
 ): EmbedBuilder {
-  const color = TIER_COLORS[tier] ?? 0x95a5a6;
+  const color = TIER_COLORS[tier];
   const totalPages = Math.max(1, Math.ceil(items.length / LIST_PAGE_SIZE));
   const safePage = Math.min(Math.max(0, page), totalPages - 1);
   const start = safePage * LIST_PAGE_SIZE;
@@ -190,13 +190,14 @@ export function buildListEmbed(
     .join("\n");
 
   const titleSuffix = query ? ` — search "${query}"` : "";
-  return new EmbedBuilder()
-    .setColor(color)
+  const embed = new EmbedBuilder()
     .setTitle(`${tier}${titleSuffix} — ${items.length} items`)
     .setDescription(lines || "_no items_")
     .setFooter({
       text: `Page ${safePage + 1} / ${totalPages} • MM2 Value Bot`,
     });
+  if (color !== undefined) embed.setColor(color);
+  return embed;
 }
 
 export function buildListComponents(

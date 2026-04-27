@@ -91,32 +91,6 @@ function stabilityToTrend(stability: string | null): Trend {
   return "stable";
 }
 
-function rarityNumberToLabel(num: number | null, fallback: string): string {
-  if (num == null) return fallback;
-  switch (num) {
-    case 1:
-      return "Common";
-    case 2:
-      return "Uncommon";
-    case 3:
-      return "Rare";
-    case 4:
-      return "Legendary";
-    case 5:
-      return "Unique";
-    case 6:
-      return "Godly";
-    case 7:
-      return "Vintage";
-    case 8:
-      return "Ancient";
-    case 9:
-      return "Chroma";
-    default:
-      return fallback;
-  }
-}
-
 interface ParsedRow {
   name: string;
   value: number;
@@ -204,7 +178,7 @@ async function fetchCategory(cat: CategoryConfig): Promise<Item[]> {
       value: r.value,
       demand: r.demand ?? 0,
       trend: stabilityToTrend(r.stability),
-      rarity: rarityNumberToLabel(r.rarity, cat.rarityLabel),
+      rarity: cat.rarityLabel,
       imageUrl: r.imageUrl ?? undefined,
       aliases: r.aliases,
       stability: r.stability ?? undefined,
