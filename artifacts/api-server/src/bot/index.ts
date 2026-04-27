@@ -6,7 +6,16 @@ import {
   type Message,
 } from "discord.js";
 import { logger } from "../lib/logger";
-import { findItem, listByTier, searchItems, tiers } from "../lib/values";
+import {
+  findItem,
+  getDataset,
+  isLive,
+  lastScrapeAttemptTime,
+  listByTier,
+  refreshFromScrape,
+  searchItems,
+  tiers,
+} from "../lib/values";
 import { calculateTrade } from "../lib/calculator";
 import {
   buildCalcEmbed,
@@ -15,9 +24,14 @@ import {
   buildListEmbed,
   buildNotFoundEmbed,
   buildSearchEmbed,
+  buildStatusEmbed,
 } from "./embeds";
 
 const PREFIX = ".";
+const REFRESH_INTERVAL_MS = 4 * 60 * 60 * 1000;
+const REFRESH_COOLDOWN_MS = 5 * 60 * 1000;
+
+let lastUserRefresh = 0;
 
 export function startBot(): void {
   const token = process.env["DISCORD_BOT_TOKEN"];
@@ -25,6 +39,13 @@ export function startBot(): void {
     logger.warn("DISCORD_BOT_TOKEN not set — Discord bot will not start");
     return;
   }
+
+  void initialScrape();
+  setInterval(() => {
+    void refreshFromScrape().catch((err: unknown) =>
+      logger.warn({ err }, "Scheduled refresh failed"),
+    );
+  }, REFRESH_INTERVAL_MS);
 
   const client = new Client({
     intents: [
@@ -68,6 +89,17 @@ export function startBot(): void {
     .catch((err: unknown) => logger.error({ err }, "Discord login failed"));
 }
 
+async function initialScrape(): Promise<void> {
+  logger.info("Starting initial scrape of supremevalues.com");
+  const result = await refreshFromScrape();
+  if (!result.ok) {
+    logger.warn(
+      { errors: result.errors },
+      "Initial scrape failed — using cached fallback dataset",
+    );
+  }
+}
+
 async function handleCommand(
   message: Message,
   cmd: string,
@@ -107,7 +139,7 @@ async function handleCommand(
         return;
       }
       await message.reply(
-        `**${item.name}** — Demand: \`${item.demand}/10\` • Trend: ${item.trend}`,
+        `**${item.name}** — Demand: \`${item.demand}/10\` • Stability: ${item.stability ?? item.trend}`,
       );
       return;
     }
@@ -167,7 +199,44 @@ async function handleCommand(
       return;
     }
 
+    case "refresh": {
+      const since = Date.now() - lastUserRefresh;
+      if (since < REFRESH_COOLDOWN_MS) {
+        const wait = Math.ceil((REFRESH_COOLDOWN_MS - since) / 1000);
+        await message.reply(`Cool down: try again in ${wait}s.`);
+        return;
+      }
+      lastUserRefresh = Date.now();
+      await message.reply("Refreshing from supremevalues.com…");
+      const result = await refreshFromScrape();
+      await message.reply(
+        result.ok
+          ? `✅ ${result.message}`
+          : `⚠️ ${result.message}`,
+      );
+      return;
+    }
+
+    case "status": {
+      const ds = getDataset();
+      await message.reply({
+        embeds: [
+          buildStatusEmbed({
+            itemCount: ds.items.length,
+            isLive: isLive(),
+            source: ds.source,
+            lastUpdated: ds.lastUpdated,
+            perCategory: ds.perCategory,
+            errors: ds.errors,
+          }),
+        ],
+      });
+      return;
+    }
+
     default:
       return;
   }
 }
+
+void lastScrapeAttemptTime;

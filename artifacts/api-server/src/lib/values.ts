@@ -1,5 +1,6 @@
 import dataset from "../data/mm2-values.json" with { type: "json" };
 import { logger } from "./logger";
+import { scrapeAll, type ScrapeResult } from "./scraper";
 
 export type Trend = "rising" | "falling" | "stable";
 
@@ -12,6 +13,14 @@ export interface Item {
   trend: Trend;
   rarity: string;
   imageUrl?: string;
+  aliases?: string[];
+  stability?: string;
+  origin?: string;
+  lastChange?: string;
+  rangeLow?: number;
+  rangeHigh?: number;
+  flippability?: string;
+  sourceUrl?: string;
 }
 
 export interface Dataset {
@@ -19,9 +28,17 @@ export interface Dataset {
   source: string;
   currencyUnit: string;
   items: Item[];
+  perCategory?: Record<string, number>;
+  errors?: { slug: string; error: string }[];
+  isLive?: boolean;
 }
 
-let current: Dataset = dataset as unknown as Dataset;
+let current: Dataset = {
+  ...(dataset as unknown as Dataset),
+  isLive: false,
+};
+
+let lastScrapeAttempt = 0;
 
 export function getDataset(): Dataset {
   return current;
@@ -31,8 +48,24 @@ export function getAllItems(): Item[] {
   return current.items;
 }
 
+export function isLive(): boolean {
+  return current.isLive === true;
+}
+
+export function lastScrapeAttemptTime(): number {
+  return lastScrapeAttempt;
+}
+
 function normalize(s: string): string {
   return s.toLowerCase().replace(/[^a-z0-9]+/g, "");
+}
+
+function searchTokens(item: Item): string[] {
+  const tokens = [normalize(item.name)];
+  if (item.aliases) {
+    for (const a of item.aliases) tokens.push(normalize(a));
+  }
+  return tokens.filter((t) => t.length > 0);
 }
 
 export function findItem(query: string): Item | null {
@@ -40,20 +73,23 @@ export function findItem(query: string): Item | null {
   const q = normalize(query);
   const items = current.items;
 
-  const exact = items.find((i) => normalize(i.name) === q);
-  if (exact) return exact;
-
-  const startsWith = items.find((i) => normalize(i.name).startsWith(q));
-  if (startsWith) return startsWith;
-
-  const contains = items.find((i) => normalize(i.name).includes(q));
-  if (contains) return contains;
+  for (const item of items) {
+    if (searchTokens(item).some((t) => t === q)) return item;
+  }
+  for (const item of items) {
+    if (searchTokens(item).some((t) => t.startsWith(q))) return item;
+  }
+  for (const item of items) {
+    if (searchTokens(item).some((t) => t.includes(q))) return item;
+  }
 
   let best: { item: Item; score: number } | null = null;
   for (const item of items) {
-    const score = similarity(q, normalize(item.name));
-    if (score >= 0.55 && (!best || score > best.score)) {
-      best = { item, score };
+    for (const tok of searchTokens(item)) {
+      const score = similarity(q, tok);
+      if (score >= 0.6 && (!best || score > best.score)) {
+        best = { item, score };
+      }
     }
   }
   return best ? best.item : null;
@@ -62,9 +98,11 @@ export function findItem(query: string): Item | null {
 export function searchItems(query: string, limit = 10): Item[] {
   if (!query) return current.items.slice(0, limit);
   const q = normalize(query);
-  return current.items
-    .filter((i) => normalize(i.name).includes(q))
-    .slice(0, limit);
+  const matches = current.items.filter((i) =>
+    searchTokens(i).some((t) => t.includes(q)),
+  );
+  matches.sort((a, b) => b.value - a.value);
+  return matches.slice(0, limit);
 }
 
 export function listByTier(tier: string): Item[] {
@@ -105,19 +143,82 @@ function editDistance(a: string, b: string): number {
   return dp[a.length]![b.length]!;
 }
 
+export interface RefreshOutcome {
+  ok: boolean;
+  itemCount: number;
+  errors: { slug: string; error: string }[];
+  perCategory: Record<string, number>;
+  message: string;
+}
+
+let refreshInFlight: Promise<RefreshOutcome> | null = null;
+
+export async function refreshFromScrape(): Promise<RefreshOutcome> {
+  if (refreshInFlight) return refreshInFlight;
+
+  refreshInFlight = (async (): Promise<RefreshOutcome> => {
+    lastScrapeAttempt = Date.now();
+    try {
+      const result: ScrapeResult = await scrapeAll();
+      if (result.items.length === 0) {
+        return {
+          ok: false,
+          itemCount: 0,
+          errors: result.errors,
+          perCategory: result.perCategory,
+          message: "Scrape returned 0 items — keeping previous dataset.",
+        };
+      }
+      current = {
+        lastUpdated: result.scrapedAt,
+        source: `Scraped from ${result.sourceBase}`,
+        currencyUnit: "value",
+        items: result.items,
+        perCategory: result.perCategory,
+        errors: result.errors,
+        isLive: true,
+      };
+      logger.info(
+        {
+          itemCount: result.items.length,
+          categories: Object.keys(result.perCategory).length,
+          errors: result.errors.length,
+        },
+        "Live dataset refreshed",
+      );
+      return {
+        ok: true,
+        itemCount: result.items.length,
+        errors: result.errors,
+        perCategory: result.perCategory,
+        message: `Updated to ${result.items.length} items from supremevalues.com`,
+      };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      logger.error({ err: msg }, "Refresh failed");
+      return {
+        ok: false,
+        itemCount: current.items.length,
+        errors: [{ slug: "all", error: msg }],
+        perCategory: {},
+        message: `Refresh failed: ${msg}`,
+      };
+    } finally {
+      refreshInFlight = null;
+    }
+  })();
+
+  return refreshInFlight;
+}
+
 export async function refreshFromUrl(url: string): Promise<Dataset> {
   const res = await fetch(url);
-  if (!res.ok) {
-    throw new Error(`Failed to fetch dataset: HTTP ${res.status}`);
-  }
+  if (!res.ok) throw new Error(`Failed to fetch dataset: HTTP ${res.status}`);
   const json = (await res.json()) as Dataset;
   if (!json.items || !Array.isArray(json.items)) {
     throw new Error("Invalid dataset shape: missing items[]");
   }
-  current = json;
-  logger.info(
-    { itemCount: json.items.length, url },
-    "Refreshed values dataset",
-  );
+  current = { ...json, isLive: true };
+  logger.info({ itemCount: json.items.length, url }, "Refreshed from URL");
   return current;
 }
