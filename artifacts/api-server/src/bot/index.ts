@@ -22,6 +22,7 @@ import {
   listByTier,
   refreshFromScrape,
   searchItems,
+  suggestItems,
   tiers,
 } from "../lib/values";
 import { calculate } from "../lib/calculator";
@@ -147,7 +148,9 @@ async function handleCommand(
       }
       const item = findItem(args);
       if (!item) {
-        await message.reply({ embeds: [buildNotFoundEmbed(args)] });
+        await message.reply({
+          embeds: [buildNotFoundEmbed(args, suggestItems(args, 5))],
+        });
         return;
       }
       await message.reply({ embeds: [buildItemEmbed(item)] });
@@ -162,7 +165,9 @@ async function handleCommand(
       }
       const item = findItem(args);
       if (!item) {
-        await message.reply({ embeds: [buildNotFoundEmbed(args)] });
+        await message.reply({
+          embeds: [buildNotFoundEmbed(args, suggestItems(args, 5))],
+        });
         return;
       }
       await message.reply(

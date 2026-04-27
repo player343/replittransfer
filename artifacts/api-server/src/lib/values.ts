@@ -61,6 +61,58 @@ function normalize(s: string): string {
   return s.toLowerCase().replace(/[^a-z0-9]+/g, "");
 }
 
+// Light de-noising: strip filler words, fix common misspellings, collapse
+// repeated chars (e.g. "plasaaaaa" → "plasa"). Does not change the original
+// query — only used to generate extra search variants.
+const COMMON_TYPOS: Record<string, string> = {
+  plazma: "plasma",
+  plassma: "plasma",
+  plasama: "plasma",
+  cromatic: "chroma",
+  chromatic: "chroma",
+  chrome: "chroma",
+  godley: "godly",
+  godley1: "godly",
+  vintge: "vintage",
+  vintaje: "vintage",
+  anciant: "ancient",
+  anchient: "ancient",
+  uniqe: "unique",
+  uniqu: "unique",
+  legendry: "legendary",
+  legenday: "legendary",
+  legandry: "legendary",
+  comon: "common",
+  uncomon: "uncommon",
+  rare1: "rare",
+  rae: "rare",
+};
+const FILLER_WORDS = new Set([
+  "a",
+  "an",
+  "the",
+  "knife",
+  "knives",
+  "gun",
+  "guns",
+  "weapon",
+  "item",
+  "set",
+  "pet",
+  "the",
+  "of",
+]);
+
+function deNoise(s: string): string {
+  return s
+    .toLowerCase()
+    .split(/\s+/)
+    .map((w) => COMMON_TYPOS[w] ?? w)
+    .map((w) => w.replace(/(.)\1{2,}/g, "$1$1"))
+    .join(" ")
+    .trim();
+}
+
 function searchTokens(item: Item): string[] {
   const tokens = [normalize(item.name)];
   if (item.aliases) {
@@ -87,29 +139,79 @@ const TIER_PREFIX_ALIASES: Record<string, string> = {
   g: "godly",
   god: "godly",
   godly: "godly",
+  l: "legendary",
+  leg: "legendary",
+  legendary: "legendary",
+  r: "rare",
+  rare: "rare",
+  un: "uncommon",
+  unc: "uncommon",
+  uncommon: "uncommon",
+  com: "common",
+  common: "common",
+  p: "pet",
+  pet: "pet",
 };
 
 function expandQueries(query: string): string[] {
-  const trimmed = query.trim();
-  if (!trimmed) return [];
   const variants: string[] = [];
-
-  const firstSpace = trimmed.search(/\s/);
-  if (firstSpace > 0) {
-    const head = trimmed.slice(0, firstSpace).toLowerCase();
-    const rest = trimmed.slice(firstSpace + 1).trim();
-    const expanded = TIER_PREFIX_ALIASES[head];
-    if (expanded && rest) {
-      variants.push(`${expanded} ${rest}`);
+  const seen = new Set<string>();
+  const push = (s: string) => {
+    const k = s.trim();
+    if (k && !seen.has(k.toLowerCase())) {
+      seen.add(k.toLowerCase());
+      variants.push(k);
     }
-  } else {
-    const head = trimmed.toLowerCase();
-    const expanded = TIER_PREFIX_ALIASES[head];
-    if (expanded) variants.push(expanded);
+  };
+
+  const original = query.trim();
+  if (!original) return [];
+
+  push(original);
+
+  // 1) Tier-prefix expansion on the FIRST token (e.g. "c seer" → "chroma seer").
+  const expandFirstToken = (q: string): string | null => {
+    const sp = q.search(/\s/);
+    if (sp > 0) {
+      const head = q.slice(0, sp).toLowerCase();
+      const rest = q.slice(sp + 1).trim();
+      const expanded = TIER_PREFIX_ALIASES[head];
+      if (expanded && rest) return `${expanded} ${rest}`;
+    } else {
+      const expanded = TIER_PREFIX_ALIASES[q.toLowerCase()];
+      if (expanded) return expanded;
+    }
+    return null;
+  };
+  const tierExpanded = expandFirstToken(original);
+  if (tierExpanded) push(tierExpanded);
+
+  // 2) De-noised typo-fixed variant.
+  const cleaned = deNoise(original);
+  if (cleaned !== original.toLowerCase()) push(cleaned);
+
+  // 3) Tier-prefix on the cleaned variant.
+  const cleanedExpanded = expandFirstToken(cleaned);
+  if (cleanedExpanded) push(cleanedExpanded);
+
+  // 4) Drop filler words ("set", "knife", "the"...). Helps "chroma seer knife"
+  // match "Chroma Seer".
+  const stripped = (cleaned || original.toLowerCase())
+    .split(/\s+/)
+    .filter((w) => !FILLER_WORDS.has(w))
+    .join(" ")
+    .trim();
+  if (stripped && stripped !== cleaned && stripped !== original.toLowerCase()) {
+    push(stripped);
+    const strExp = expandFirstToken(stripped);
+    if (strExp) push(strExp);
   }
 
-  if (!variants.includes(trimmed)) variants.push(trimmed);
   return variants;
+}
+
+function tokenContains(item: Item, q: string): boolean {
+  return searchTokens(item).some((t) => t.includes(q));
 }
 
 function findItemInternal(query: string): Item | null {
@@ -123,15 +225,29 @@ function findItemInternal(query: string): Item | null {
   for (const item of items) {
     if (searchTokens(item).some((t) => t.startsWith(q))) return item;
   }
+  // Substring match: prefer the SHORTEST match (so "seer" matches "Seer"
+  // instead of "Time Seer Set"). Stable preference for higher-value tiers
+  // when length is tied.
+  let shortest: Item | null = null;
+  let shortestLen = Infinity;
   for (const item of items) {
-    if (searchTokens(item).some((t) => t.includes(q))) return item;
+    if (!tokenContains(item, q)) continue;
+    const tok = searchTokens(item).find((t) => t.includes(q))!;
+    if (tok.length < shortestLen) {
+      shortest = item;
+      shortestLen = tok.length;
+    }
   }
+  if (shortest) return shortest;
 
+  // Fuzzy fallback. Adapt threshold to query length: very short queries need
+  // higher similarity to avoid wild guesses.
+  const threshold = q.length <= 4 ? 0.75 : q.length <= 6 ? 0.65 : 0.55;
   let best: { item: Item; score: number } | null = null;
   for (const item of items) {
     for (const tok of searchTokens(item)) {
       const score = similarity(q, tok);
-      if (score >= 0.6 && (!best || score > best.score)) {
+      if (score >= threshold && (!best || score > best.score)) {
         best = { item, score };
       }
     }
@@ -146,6 +262,36 @@ export function findItem(query: string): Item | null {
     if (found) return found;
   }
   return null;
+}
+
+/**
+ * Return up to `limit` closest matches for a query, useful for "did you mean"
+ * suggestions when an exact lookup fails. Considers all expanded variants.
+ */
+export function suggestItems(query: string, limit = 5): Item[] {
+  if (!query) return [];
+  const items = current.items;
+  const scored = new Map<string, { item: Item; score: number }>();
+  for (const variant of expandQueries(query)) {
+    const q = normalize(variant);
+    if (!q) continue;
+    for (const item of items) {
+      for (const tok of searchTokens(item)) {
+        let score = 0;
+        if (tok === q) score = 1;
+        else if (tok.startsWith(q)) score = 0.95;
+        else if (tok.includes(q)) score = 0.85 - Math.min(0.2, (tok.length - q.length) / 100);
+        else score = similarity(q, tok);
+        if (score < 0.45) continue;
+        const prev = scored.get(item.name);
+        if (!prev || score > prev.score) scored.set(item.name, { item, score });
+      }
+    }
+  }
+  return [...scored.values()]
+    .sort((a, b) => b.score - a.score || b.item.value - a.item.value)
+    .slice(0, limit)
+    .map((s) => s.item);
 }
 
 export function searchItems(query: string, limit = 10): Item[] {

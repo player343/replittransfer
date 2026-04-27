@@ -94,13 +94,24 @@ export function buildItemEmbed(item: Item): EmbedBuilder {
   return embed;
 }
 
-export function buildNotFoundEmbed(query: string): EmbedBuilder {
-  return new EmbedBuilder()
+export function buildNotFoundEmbed(query: string, suggestions: Item[] = []): EmbedBuilder {
+  const embed = new EmbedBuilder()
     .setColor(0xe74c3c)
     .setTitle("Item not found")
-    .setDescription(
-      `Could not find an item matching **${query}**.\nTry \`.search ${query}\` or \`.list godly\`.`,
-    );
+    .setDescription(`Could not find an item matching **${query}**.`);
+  if (suggestions.length > 0) {
+    embed.addFields({
+      name: "Did you mean…",
+      value: suggestions
+        .map((s) => `• **${s.name}** — ${s.rarity} (\`${fmt(s.value)}\`)`)
+        .join("\n"),
+    });
+  }
+  embed.addFields({
+    name: "Tips",
+    value: `Try \`.search ${query}\` for a wider list, or \`.list ${suggestions[0]?.tier.toLowerCase() ?? "godly"}\` to browse a tier.`,
+  });
+  return embed;
 }
 
 function sideField(label: string, side: SideTotals): { name: string; value: string; inline: boolean } {

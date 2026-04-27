@@ -1,6 +1,7 @@
 import { logger } from "./logger";
 import type { Item, Trend } from "./values";
 import { loadFandomTypes, lookupFandomType } from "./fandom-types";
+import { enrichImages } from "./fandom-images";
 
 const BASE_URL = "https://supremevalues.com";
 const USER_AGENT =
@@ -257,6 +258,24 @@ export async function scrapeAll(): Promise<ScrapeResult> {
     }
     // be polite — small delay between requests
     await new Promise((r) => setTimeout(r, 250));
+  }
+
+  // Backfill missing images (especially sets) from the MM2 fandom wiki.
+  try {
+    const needs = all
+      .filter((it) => !it.imageUrl)
+      .map((it) => ({ name: it.name, tier: it.tier }));
+    if (needs.length > 0) {
+      const enriched = await enrichImages(needs);
+      for (const it of all) {
+        if (!it.imageUrl) {
+          const url = enriched.get(it.name);
+          if (url) it.imageUrl = url;
+        }
+      }
+    }
+  } catch (err) {
+    logger.warn({ err: String(err) }, "Image enrichment failed");
   }
 
   return {
