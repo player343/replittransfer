@@ -1,9 +1,17 @@
 import {
+  ActionRowBuilder,
   Client,
   Events,
   GatewayIntentBits,
+  ModalBuilder,
   Partials,
+  PermissionFlagsBits,
+  TextInputBuilder,
+  TextInputStyle,
+  type Interaction,
   type Message,
+  type ModalActionRowComponentBuilder,
+  type RepliableInteraction,
 } from "discord.js";
 import { logger } from "../lib/logger";
 import {
@@ -16,15 +24,17 @@ import {
   searchItems,
   tiers,
 } from "../lib/values";
-import { calculateTrade } from "../lib/calculator";
+import { calculate } from "../lib/calculator";
 import {
   buildCalcEmbed,
   buildHelpEmbed,
   buildItemEmbed,
+  buildListComponents,
   buildListEmbed,
   buildNotFoundEmbed,
   buildSearchEmbed,
   buildStatusEmbed,
+  LIST_PAGE_SIZE,
 } from "./embeds";
 
 const PREFIX = ".";
@@ -32,6 +42,17 @@ const REFRESH_INTERVAL_MS = 4 * 60 * 60 * 1000;
 const REFRESH_COOLDOWN_MS = 5 * 60 * 1000;
 
 let lastUserRefresh = 0;
+
+function isAdmin(message: Message): boolean {
+  if (!message.inGuild()) return false;
+  const member = message.member;
+  if (!member) return false;
+  return member.permissions.has(PermissionFlagsBits.Administrator);
+}
+
+async function denyAdmin(message: Message, cmd: string): Promise<void> {
+  await message.reply(`🔒 \`.${cmd}\` is restricted to server administrators.`);
+}
 
 export function startBot(): void {
   const token = process.env["DISCORD_BOT_TOKEN"];
@@ -77,6 +98,12 @@ export function startBot(): void {
     } catch (err) {
       logger.error({ err }, "Error handling message");
     }
+  });
+
+  client.on(Events.InteractionCreate, (interaction: Interaction) => {
+    void handleInteraction(interaction).catch((err: unknown) =>
+      logger.error({ err }, "Error handling interaction"),
+    );
   });
 
   client.on(Events.Error, (err) => {
@@ -145,17 +172,18 @@ async function handleCommand(
     }
 
     case "calc":
-    case "calculator":
-    case "c": {
-      if (!args || !/(vs|for|->|=>|=|\|)/i.test(args)) {
+    case "calculator": {
+      if (!args) {
         await message.reply(
-          "Usage: `.calc <items> vs <items>` — example: `.calc Chroma Seer vs Eternal + Corrupt`",
+          "Usage: `.calc <items>` to total, or `.calc <items> vs <items>` to compare.\nExample: `.calc Chroma Seer + Eternal` or `.calc Chroma Seer vs Eternal + Corrupt`",
         );
         return;
       }
-      const result = calculateTrade(args);
+      const result = calculate(args);
       if (!result) {
-        await message.reply("Could not parse trade. Use `vs` between sides.");
+        await message.reply(
+          "Could not parse input. Use `+` between items, `vs` between sides.",
+        );
         return;
       }
       await message.reply({ embeds: [buildCalcEmbed(result)] });
@@ -175,22 +203,20 @@ async function handleCommand(
 
     case "list":
     case "l": {
-      if (!args) {
-        await message.reply(
-          `Usage: \`.list <tier>\` — tiers: ${tiers().join(", ")}`,
-        );
+      const all = tiers();
+      if (all.length === 0) {
+        await message.reply("No tiers loaded yet — try again in a moment.");
         return;
       }
-      const matchTier =
-        tiers().find((t) => t.toLowerCase() === args.toLowerCase()) ?? args;
-      const items = listByTier(matchTier);
-      if (items.length === 0) {
-        await message.reply(
-          `No items in tier **${args}**. Available: ${tiers().join(", ")}`,
-        );
-        return;
-      }
-      await message.reply({ embeds: [buildListEmbed(matchTier, items)] });
+      const tier =
+        (args && all.find((t) => t.toLowerCase() === args.toLowerCase())) ||
+        all[0]!;
+      const items = listByTier(tier);
+      const totalPages = Math.max(1, Math.ceil(items.length / LIST_PAGE_SIZE));
+      await message.reply({
+        embeds: [buildListEmbed(tier, items, 0)],
+        components: buildListComponents(all, tier, 0, totalPages),
+      });
       return;
     }
 
@@ -200,6 +226,10 @@ async function handleCommand(
     }
 
     case "refresh": {
+      if (!isAdmin(message)) {
+        await denyAdmin(message, cmd);
+        return;
+      }
       const since = Date.now() - lastUserRefresh;
       if (since < REFRESH_COOLDOWN_MS) {
         const wait = Math.ceil((REFRESH_COOLDOWN_MS - since) / 1000);
@@ -207,24 +237,23 @@ async function handleCommand(
         return;
       }
       lastUserRefresh = Date.now();
-      await message.reply("Refreshing from supremevalues.com…");
+      await message.reply("Refreshing values…");
       const result = await refreshFromScrape();
-      await message.reply(
-        result.ok
-          ? `✅ ${result.message}`
-          : `⚠️ ${result.message}`,
-      );
+      await message.reply(result.ok ? `✅ ${result.message}` : `⚠️ ${result.message}`);
       return;
     }
 
     case "status": {
+      if (!isAdmin(message)) {
+        await denyAdmin(message, cmd);
+        return;
+      }
       const ds = getDataset();
       await message.reply({
         embeds: [
           buildStatusEmbed({
             itemCount: ds.items.length,
             isLive: isLive(),
-            source: ds.source,
             lastUpdated: ds.lastUpdated,
             perCategory: ds.perCategory,
             errors: ds.errors,
@@ -236,6 +265,116 @@ async function handleCommand(
 
     default:
       return;
+  }
+}
+
+interface ListState {
+  tier: string;
+  page: number;
+  query: string;
+}
+
+function parseListCustomId(customId: string): { action: string; state: ListState } | null {
+  const parts = customId.split(":");
+  if (parts[0] !== "list" || parts.length < 2) return null;
+  const action = parts[1]!;
+  const tier = parts[2] ? decodeURIComponent(parts[2]) : "";
+  const page = parts[3] ? Number(parts[3]) : 0;
+  const query = parts[4] ? decodeURIComponent(parts[4]) : "";
+  return { action, state: { tier, page: Number.isFinite(page) ? page : 0, query } };
+}
+
+function itemsForState(state: ListState) {
+  const base = listByTier(state.tier);
+  if (!state.query) return base;
+  const q = state.query.toLowerCase();
+  return base.filter((i) => {
+    if (i.name.toLowerCase().includes(q)) return true;
+    if (i.aliases?.some((a) => a.toLowerCase().includes(q))) return true;
+    return false;
+  });
+}
+
+async function renderList(
+  interaction: RepliableInteraction,
+  state: ListState,
+): Promise<void> {
+  const all = tiers();
+  const items = itemsForState(state);
+  const totalPages = Math.max(1, Math.ceil(items.length / LIST_PAGE_SIZE));
+  const safePage = Math.min(Math.max(0, state.page), totalPages - 1);
+
+  const payload = {
+    embeds: [buildListEmbed(state.tier, items, safePage, state.query || undefined)],
+    components: buildListComponents(
+      all,
+      state.tier,
+      safePage,
+      totalPages,
+      state.query || undefined,
+    ),
+  };
+
+  if (interaction.deferred || interaction.replied) {
+    await interaction.editReply(payload);
+    return;
+  }
+  if (interaction.isMessageComponent()) {
+    await interaction.update(payload);
+  }
+}
+
+async function handleInteraction(interaction: Interaction): Promise<void> {
+  if (interaction.isStringSelectMenu() && interaction.customId === "list:tier") {
+    const tier = interaction.values[0]!;
+    await renderList(interaction, { tier, page: 0, query: "" });
+    return;
+  }
+
+  if (interaction.isButton() && interaction.customId.startsWith("list:")) {
+    const parsed = parseListCustomId(interaction.customId);
+    if (!parsed) return;
+    const { action, state } = parsed;
+
+    if (action === "prev") {
+      await renderList(interaction, { ...state, page: state.page - 1 });
+      return;
+    }
+    if (action === "next") {
+      await renderList(interaction, { ...state, page: state.page + 1 });
+      return;
+    }
+    if (action === "clear") {
+      await renderList(interaction, { tier: state.tier, page: 0, query: "" });
+      return;
+    }
+    if (action === "search") {
+      const modal = new ModalBuilder()
+        .setCustomId(`list:searchSubmit:${encodeURIComponent(state.tier)}`)
+        .setTitle(`Search ${state.tier}`)
+        .addComponents(
+          new ActionRowBuilder<ModalActionRowComponentBuilder>().addComponents(
+            new TextInputBuilder()
+              .setCustomId("query")
+              .setLabel("Filter items by name or alias")
+              .setStyle(TextInputStyle.Short)
+              .setRequired(true)
+              .setMaxLength(64),
+          ),
+        );
+      await interaction.showModal(modal);
+      return;
+    }
+  }
+
+  if (interaction.isModalSubmit() && interaction.customId.startsWith("list:searchSubmit:")) {
+    const tier = decodeURIComponent(
+      interaction.customId.slice("list:searchSubmit:".length),
+    );
+    const query = interaction.fields.getTextInputValue("query").trim();
+    await interaction.deferUpdate();
+    await renderList(interaction, { tier, page: 0, query });
+    return;
   }
 }
 

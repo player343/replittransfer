@@ -68,9 +68,51 @@ function searchTokens(item: Item): string[] {
   return tokens.filter((t) => t.length > 0);
 }
 
-export function findItem(query: string): Item | null {
-  if (!query) return null;
+const TIER_PREFIX_ALIASES: Record<string, string> = {
+  c: "chroma",
+  ch: "chroma",
+  chr: "chroma",
+  chrom: "chroma",
+  chroma: "chroma",
+  v: "vintage",
+  vint: "vintage",
+  vintage: "vintage",
+  a: "ancient",
+  anc: "ancient",
+  ancient: "ancient",
+  u: "unique",
+  uni: "unique",
+  unique: "unique",
+  g: "godly",
+  god: "godly",
+  godly: "godly",
+};
+
+function expandQueries(query: string): string[] {
+  const trimmed = query.trim();
+  if (!trimmed) return [];
+  const variants = new Set<string>([trimmed]);
+
+  const firstSpace = trimmed.search(/\s/);
+  if (firstSpace > 0) {
+    const head = trimmed.slice(0, firstSpace).toLowerCase();
+    const rest = trimmed.slice(firstSpace + 1).trim();
+    const expanded = TIER_PREFIX_ALIASES[head];
+    if (expanded && rest) {
+      variants.add(`${expanded} ${rest}`);
+    }
+  } else {
+    const head = trimmed.toLowerCase();
+    const expanded = TIER_PREFIX_ALIASES[head];
+    if (expanded) variants.add(expanded);
+  }
+
+  return [...variants];
+}
+
+function findItemInternal(query: string): Item | null {
   const q = normalize(query);
+  if (!q) return null;
   const items = current.items;
 
   for (const item of items) {
@@ -95,14 +137,32 @@ export function findItem(query: string): Item | null {
   return best ? best.item : null;
 }
 
+export function findItem(query: string): Item | null {
+  if (!query) return null;
+  for (const variant of expandQueries(query)) {
+    const found = findItemInternal(variant);
+    if (found) return found;
+  }
+  return null;
+}
+
 export function searchItems(query: string, limit = 10): Item[] {
   if (!query) return current.items.slice(0, limit);
-  const q = normalize(query);
-  const matches = current.items.filter((i) =>
-    searchTokens(i).some((t) => t.includes(q)),
-  );
-  matches.sort((a, b) => b.value - a.value);
-  return matches.slice(0, limit);
+  const seen = new Set<string>();
+  const results: Item[] = [];
+  for (const variant of expandQueries(query)) {
+    const q = normalize(variant);
+    if (!q) continue;
+    for (const item of current.items) {
+      if (seen.has(item.name)) continue;
+      if (searchTokens(item).some((t) => t.includes(q))) {
+        seen.add(item.name);
+        results.push(item);
+      }
+    }
+  }
+  results.sort((a, b) => b.value - a.value);
+  return results.slice(0, limit);
 }
 
 export function listByTier(tier: string): Item[] {

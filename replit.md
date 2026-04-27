@@ -8,7 +8,9 @@ MM2 Value Discord Bot — `artifacts/api-server` runs both an Express HTTP API a
 
 - Token: `DISCORD_BOT_TOKEN` secret (set via Replit Secrets).
 - Required Discord intents: `Guilds`, `GuildMessages`, `MessageContent` (must be enabled in the Discord Developer Portal).
-- Commands: `.help`, `.value <item>`, `.demand <item>`, `.calc <a + b> vs <c + d>`, `.search <query>`, `.list <tier>`, `.tiers`, `.refresh`, `.status`.
+- Commands: `.help`, `.value <item>`, `.demand <item>`, `.calc <items>` (sum) / `.calc <a + b> vs <c + d>` (compare), `.search <query>`, `.list [tier]` (interactive: dropdown + paging + search modal), `.tiers`, `.refresh` (admin), `.status` (admin).
+- Tier-prefix abbreviations on lookups: `c seer` → "Chroma Seer" (also `ch`, `chr`, `chrom`; same for `v`/vintage, `a`/ancient, `u`/unique, `g`/godly).
+- `.refresh` and `.status` require Discord `Administrator` permission.
 - **Live data**: `lib/scraper.ts` scrapes 12 categories from `https://supremevalues.com/mm2/<slug>` (chromas, ancients, vintages, godlies, uniques, sets, legendaries, rares, uncommons, commons, pets, misc) — ~506 items including value, demand, stability, origin, last change, image URL, and aliases. Initial scrape runs on bot startup; auto-refresh every 4 hours; `.refresh` command for on-demand reload (5-min cooldown).
 - **Fallback**: `src/data/mm2-values.json` (~80 curated items) used only if a scrape returns 0 items.
 - Item search uses both display names and supremevalues' `data-aliases` for fuzzy matching.

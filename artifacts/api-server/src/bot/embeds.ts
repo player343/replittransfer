@@ -1,6 +1,14 @@
-import { EmbedBuilder, type ColorResolvable } from "discord.js";
+import {
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  EmbedBuilder,
+  StringSelectMenuBuilder,
+  type ColorResolvable,
+  type MessageActionRowComponentBuilder,
+} from "discord.js";
 import type { Item } from "../lib/values";
-import type { TradeResult, SideTotals } from "../lib/calculator";
+import type { CalcResult, SideTotals, SumResult, TradeResult } from "../lib/calculator";
 
 const TIER_COLORS: Record<string, ColorResolvable> = {
   Chroma: 0xff4dd2,
@@ -23,6 +31,8 @@ const TREND_ICON = {
   falling: "▼",
   stable: "▬",
 } as const;
+
+export const LIST_PAGE_SIZE = 10;
 
 function demandBar(demand: number): string {
   const filled = Math.max(0, Math.min(10, Math.round(demand)));
@@ -66,9 +76,7 @@ export function buildItemEmbed(item: Item): EmbedBuilder {
 
   if (item.imageUrl) embed.setThumbnail(item.imageUrl);
 
-  embed
-    .setFooter({ text: "MM2 Value Bot • data: supremevalues.com" })
-    .setTimestamp(new Date());
+  embed.setFooter({ text: "MM2 Value Bot" }).setTimestamp(new Date());
 
   return embed;
 }
@@ -98,7 +106,12 @@ function sideField(label: string, side: SideTotals): { name: string; value: stri
   };
 }
 
-export function buildCalcEmbed(result: TradeResult): EmbedBuilder {
+export function buildCalcEmbed(result: CalcResult): EmbedBuilder {
+  if (result.kind === "sum") return buildSumEmbed(result);
+  return buildTradeEmbed(result);
+}
+
+function buildTradeEmbed(result: TradeResult): EmbedBuilder {
   const verdictColor: Record<TradeResult["verdict"], number> = {
     WIN: 0x2ecc71,
     OVERPAY: 0x27ae60,
@@ -125,21 +138,120 @@ export function buildCalcEmbed(result: TradeResult): EmbedBuilder {
     .setTimestamp(new Date());
 }
 
-export function buildListEmbed(tier: string, items: Item[]): EmbedBuilder {
+function buildSumEmbed(result: SumResult): EmbedBuilder {
+  const { side } = result;
+  const itemList =
+    side.items
+      .map((i) => `• ${i.name} — \`${fmt(i.value)}\` (D ${i.demand}/10)`)
+      .join("\n") || "—";
+  const unknown =
+    side.unknownNames.length > 0
+      ? `\n_Unknown: ${side.unknownNames.join(", ")}_`
+      : "";
+
+  return new EmbedBuilder()
+    .setColor(0x5865f2)
+    .setTitle("Calculator — Total")
+    .addFields(
+      { name: "Items", value: itemList + unknown, inline: false },
+      { name: "Total Value", value: `\`${fmt(side.totalValue)}\``, inline: true },
+      {
+        name: "Avg Demand",
+        value: `${side.avgDemand.toFixed(1)}/10`,
+        inline: true,
+      },
+      {
+        name: "Item Count",
+        value: String(side.items.length),
+        inline: true,
+      },
+    )
+    .setFooter({ text: "Tip: add `vs <items>` to compare two sides" })
+    .setTimestamp(new Date());
+}
+
+export function buildListEmbed(
+  tier: string,
+  items: Item[],
+  page: number,
+  query?: string,
+): EmbedBuilder {
   const color = TIER_COLORS[tier] ?? 0x95a5a6;
-  const lines = items
-    .slice(0, 25)
+  const totalPages = Math.max(1, Math.ceil(items.length / LIST_PAGE_SIZE));
+  const safePage = Math.min(Math.max(0, page), totalPages - 1);
+  const start = safePage * LIST_PAGE_SIZE;
+  const slice = items.slice(start, start + LIST_PAGE_SIZE);
+
+  const lines = slice
     .map(
       (i, idx) =>
-        `**${idx + 1}.** ${i.name} — \`${fmt(i.value)}\` ${TREND_ICON[i.trend]} D${i.demand}`,
+        `**${start + idx + 1}.** ${i.name} — \`${fmt(i.value)}\` ${TREND_ICON[i.trend]} D${i.demand}`,
     )
     .join("\n");
 
+  const titleSuffix = query ? ` — search "${query}"` : "";
   return new EmbedBuilder()
     .setColor(color)
-    .setTitle(`${tier} — ${items.length} items`)
+    .setTitle(`${tier}${titleSuffix} — ${items.length} items`)
     .setDescription(lines || "_no items_")
-    .setFooter({ text: "MM2 Value Bot" });
+    .setFooter({
+      text: `Page ${safePage + 1} / ${totalPages} • MM2 Value Bot`,
+    });
+}
+
+export function buildListComponents(
+  tiers: string[],
+  selectedTier: string,
+  page: number,
+  totalPages: number,
+  query?: string,
+): ActionRowBuilder<MessageActionRowComponentBuilder>[] {
+  const select = new StringSelectMenuBuilder()
+    .setCustomId("list:tier")
+    .setPlaceholder("Select a tier…")
+    .addOptions(
+      tiers.slice(0, 25).map((t) => ({
+        label: t,
+        value: t,
+        default: t === selectedTier,
+      })),
+    );
+
+  const safePage = Math.min(Math.max(0, page), Math.max(0, totalPages - 1));
+  const queryEnc = query ? encodeURIComponent(query) : "";
+
+  const prev = new ButtonBuilder()
+    .setCustomId(`list:prev:${encodeURIComponent(selectedTier)}:${safePage}:${queryEnc}`)
+    .setLabel("◀ Prev")
+    .setStyle(ButtonStyle.Secondary)
+    .setDisabled(safePage <= 0);
+
+  const next = new ButtonBuilder()
+    .setCustomId(`list:next:${encodeURIComponent(selectedTier)}:${safePage}:${queryEnc}`)
+    .setLabel("Next ▶")
+    .setStyle(ButtonStyle.Secondary)
+    .setDisabled(safePage >= totalPages - 1);
+
+  const search = new ButtonBuilder()
+    .setCustomId(`list:search:${encodeURIComponent(selectedTier)}`)
+    .setLabel(query ? `🔎 Search: "${query}"` : "🔎 Search")
+    .setStyle(ButtonStyle.Primary);
+
+  const clear = new ButtonBuilder()
+    .setCustomId(`list:clear:${encodeURIComponent(selectedTier)}`)
+    .setLabel("✖ Clear search")
+    .setStyle(ButtonStyle.Danger)
+    .setDisabled(!query);
+
+  const selectRow = new ActionRowBuilder<MessageActionRowComponentBuilder>().addComponents(select);
+  const buttonRow = new ActionRowBuilder<MessageActionRowComponentBuilder>().addComponents(
+    prev,
+    next,
+    search,
+    clear,
+  );
+
+  return [selectRow, buttonRow];
 }
 
 export function buildSearchEmbed(query: string, items: Item[]): EmbedBuilder {
@@ -164,22 +276,24 @@ export function buildHelpEmbed(): EmbedBuilder {
       [
         "**`.value <item>`** — value, demand, trend, image, origin",
         "**`.demand <item>`** — quick demand lookup",
+        "**`.calc <a + b>`** — total value & avg demand of items",
         "**`.calc <a + b> vs <c + d>`** — trade calculator (win/loss + demand)",
         "**`.search <query>`** — find items by partial name or alias",
-        "**`.list <tier>`** — list items by tier (Chroma, Ancient, Vintage, Godly, Unique, Legendary, Pet, Evo, Set, Rare, Uncommon, Common, Misc)",
+        "**`.list [tier]`** — interactive list with dropdown, paging, and search",
         "**`.tiers`** — list all tiers",
-        "**`.refresh`** — re-scrape supremevalues.com (rate-limited)",
-        "**`.status`** — bot data status",
+        "**`.refresh`** — re-scrape values (admin only)",
+        "**`.status`** — bot data status (admin only)",
         "**`.help`** — show this menu",
+        "",
+        "_Tip: chromas accept short prefixes — `c seer` finds **Chroma Seer**._",
       ].join("\n"),
     )
-    .setFooter({ text: "Tip: try `.calc Chroma Seer vs Eternal + Corrupt`" });
+    .setFooter({ text: "Tip: try `.calc Chroma Seer + Eternal vs Corrupt`" });
 }
 
 export function buildStatusEmbed(opts: {
   itemCount: number;
   isLive: boolean;
-  source: string;
   lastUpdated: string;
   perCategory?: Record<string, number>;
   errors?: { slug: string; error: string }[];
@@ -198,7 +312,6 @@ export function buildStatusEmbed(opts: {
     .setColor(opts.isLive ? 0x2ecc71 : 0xf39c12)
     .setTitle("Dataset Status")
     .addFields(
-      { name: "Source", value: opts.source, inline: false },
       { name: "Items", value: String(opts.itemCount), inline: true },
       { name: "Mode", value: opts.isLive ? "🟢 Live (scraped)" : "🟡 Cached fallback", inline: true },
       { name: "Last Updated", value: opts.lastUpdated, inline: true },

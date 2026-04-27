@@ -13,11 +13,11 @@ interface CategoryConfig {
 }
 
 const CATEGORIES: CategoryConfig[] = [
-  { slug: "chromas", tier: "Chroma", defaultType: "Mixed", rarityLabel: "Chroma Godly" },
+  { slug: "chromas", tier: "Chroma", defaultType: "Mixed", rarityLabel: "Chroma" },
   { slug: "ancients", tier: "Ancient", defaultType: "Mixed", rarityLabel: "Ancient" },
-  { slug: "vintages", tier: "Vintage", defaultType: "Mixed", rarityLabel: "Vintage Godly" },
+  { slug: "vintages", tier: "Vintage", defaultType: "Mixed", rarityLabel: "Vintage" },
   { slug: "godlies", tier: "Godly", defaultType: "Mixed", rarityLabel: "Godly" },
-  { slug: "uniques", tier: "Unique", defaultType: "Mixed", rarityLabel: "Unique Godly" },
+  { slug: "uniques", tier: "Unique", defaultType: "Mixed", rarityLabel: "Unique" },
   // "evos" page on supremevalues lists EXP requirements, not values — skipped intentionally.
   { slug: "sets", tier: "Set", defaultType: "Set", rarityLabel: "Set" },
   { slug: "legendaries", tier: "Legendary", defaultType: "Mixed", rarityLabel: "Legendary" },
@@ -103,13 +103,15 @@ function rarityNumberToLabel(num: number | null, fallback: string): string {
     case 4:
       return "Legendary";
     case 5:
-      return "Godly";
+      return "Unique";
     case 6:
-      return "Vintage Godly";
+      return "Godly";
     case 7:
-      return "Ancient";
+      return "Vintage";
     case 8:
-      return "Chroma Godly";
+      return "Ancient";
+    case 9:
+      return "Chroma";
     default:
       return fallback;
   }
