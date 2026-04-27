@@ -129,7 +129,10 @@ function parseRow(rowHtml: string): ParsedRow | null {
   );
   const lcvM = text.match(/Last Change in Value\s*-\s*\(\|([+\-][0-9,.]+|N\/A)\|\)/);
 
-  const imgM = rowHtml.match(/<img[^>]+class="itemimage"[^>]+src="([^"]+)"/);
+  const imgM =
+    rowHtml.match(/<img[^>]+class="itemimage"[^>]+src="([^"]+)"/) ??
+    rowHtml.match(/<img[^>]+src="([^"]+)"[^>]*class="itemimage"/) ??
+    rowHtml.match(/<img[^>]+src="([^"]+)"/);
   const aliasM = rowHtml.match(/data-aliases='([^']*)'/);
   const flipM = rowHtml.match(/data-flippability='([^']*)'/);
 

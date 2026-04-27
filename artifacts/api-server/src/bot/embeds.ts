@@ -53,9 +53,12 @@ export function buildItemEmbed(item: Item): EmbedBuilder {
     ? `${TREND_ICON[item.trend]} ${item.stability}`
     : `${TREND_ICON[item.trend]} ${item.trend}`;
 
-  const embed = new EmbedBuilder()
-    .setTitle(item.name)
-    .setDescription(`**${item.rarity}** • ${item.type}${item.tier ? ` • ${item.tier}` : ""}`);
+  const sameType = item.type.toLowerCase() === item.rarity.toLowerCase();
+  const description = sameType
+    ? `**${item.rarity}**`
+    : `**${item.rarity}** • ${item.type}`;
+
+  const embed = new EmbedBuilder().setTitle(item.name).setDescription(description);
   if (color !== undefined) embed.setColor(color);
   embed
     .addFields(
