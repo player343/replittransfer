@@ -54,18 +54,21 @@ function num(s: string | null | undefined): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
-function inferType(name: string, defaultType: CategoryConfig["defaultType"]): string {
+// Heuristic gun detection. The website doesn't categorize gun vs knife so
+// this is best-effort and intentionally not shown in the user-facing embed.
+// 1) Match common weapon suffixes anywhere in the name (e.g. "Plasmabeam",
+//    "Sharkblaster", "Skeletonblaster", "Pumpcannon").
+// 2) Match a curated list of known MM2 gun names as whole words.
+const GUN_SUFFIX_RE = /(gun|blaster|cannon|launcher|rifle|pistol|shotgun|flamethrower|raygun|beamer)$/i;
+const GUN_NAME_RE =
+  /\b(luger|lugar|tides|splitter|patriot|bioblaster|sanic|photon|pixel|pearl|laser|bow|saber|sharkblaster|spider|ginger|fang|festive|slasher|riddlebox|chocopop|plasmaray|plasmaspark|plasmablast)\b/i;
+
+function inferType(name: string, imageUrl: string | null, defaultType: CategoryConfig["defaultType"]): string {
   if (defaultType === "Pet") return "Pet";
   if (defaultType === "Set") return "Set";
   if (defaultType === "Misc") return "Misc";
-  const n = name.toLowerCase();
-  if (
-    /\b(gun|revolver|luger|lugar|blaster|cannon|beam|rifle|pistol|shotgun|flamethrower|launcher|laser|raygun|bow)\b/.test(
-      n,
-    )
-  ) {
-    return "Gun";
-  }
+  const haystack = `${name} ${imageUrl ?? ""}`.toLowerCase();
+  if (GUN_SUFFIX_RE.test(name) || GUN_NAME_RE.test(haystack)) return "Gun";
   return "Knife";
 }
 
@@ -104,6 +107,7 @@ interface ParsedRow {
   imageUrl: string | null;
   aliases: string[];
   flippability: string | null;
+  contains: string[];
 }
 
 function parseRow(rowHtml: string): ParsedRow | null {
@@ -128,6 +132,7 @@ function parseRow(rowHtml: string): ParsedRow | null {
     /Ranged Value\s*-\s*\[\|([0-9,.]+|N\/A)(?:\s*-\s*([0-9,.]+))?\|\]/,
   );
   const lcvM = text.match(/Last Change in Value\s*-\s*\(\|([+\-][0-9,.]+|N\/A)\|\)/);
+  const containsM = text.match(/Contains\s*-\s*\|([^|]+)\|/i);
 
   const imgM =
     rowHtml.match(/<img[^>]+class="itemimage"[^>]+src="([^"]+)"/) ??
@@ -153,9 +158,15 @@ function parseRow(rowHtml: string): ParsedRow | null {
       ? decode(aliasM[1]!)
           .split(/[,;|]/)
           .map((s) => s.trim())
-          .filter((s) => s.length > 0)
+          .filter((s) => s.length > 0 && s.toUpperCase() !== "N/A")
       : [],
     flippability: flipM ? decode(flipM[1]!) : null,
+    contains: containsM
+      ? decode(containsM[1]!)
+          .split(/\s*,\s*/)
+          .map((s) => s.trim())
+          .filter((s) => s.length > 0 && s.toUpperCase() !== "N/A")
+      : [],
   };
 }
 
@@ -174,15 +185,19 @@ async function fetchCategory(cat: CategoryConfig): Promise<Item[]> {
   for (const tr of trs) {
     const r = parseRow(tr);
     if (!r) continue;
+    // Sets share images with their component items on the website,
+    // which is misleading — drop the image so the embed shows nothing
+    // rather than a wrong picture.
+    const imageUrl = cat.tier === "Set" ? undefined : r.imageUrl ?? undefined;
     items.push({
       name: r.name,
-      type: inferType(r.name, cat.defaultType),
+      type: inferType(r.name, r.imageUrl, cat.defaultType),
       tier: cat.tier,
       value: r.value,
       demand: r.demand ?? 0,
       trend: stabilityToTrend(r.stability),
       rarity: cat.rarityLabel,
-      imageUrl: r.imageUrl ?? undefined,
+      imageUrl,
       aliases: r.aliases,
       stability: r.stability ?? undefined,
       origin: r.origin ?? undefined,
@@ -191,6 +206,7 @@ async function fetchCategory(cat: CategoryConfig): Promise<Item[]> {
       rangeHigh: r.rangeHigh ?? undefined,
       flippability: r.flippability ?? undefined,
       sourceUrl: url,
+      contains: r.contains.length > 0 ? r.contains : undefined,
     });
   }
   return items;

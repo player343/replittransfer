@@ -53,10 +53,13 @@ export function buildItemEmbed(item: Item): EmbedBuilder {
     ? `${TREND_ICON[item.trend]} ${item.stability}`
     : `${TREND_ICON[item.trend]} ${item.trend}`;
 
-  const sameType = item.type.toLowerCase() === item.rarity.toLowerCase();
-  const description = sameType
-    ? `**${item.rarity}**`
-    : `**${item.rarity}** • ${item.type}`;
+  // Only show the type label when it's meaningful (Pet/Set/Misc come straight
+  // from the website's category). Knife/Gun is heuristically inferred and
+  // unreliable, so we omit it rather than show wrong info.
+  const showType = ["Pet", "Set", "Misc"].includes(item.type) && item.type.toLowerCase() !== item.rarity.toLowerCase();
+  const description = showType
+    ? `**${item.rarity}** • ${item.type}`
+    : `**${item.rarity}**`;
 
   const embed = new EmbedBuilder().setTitle(item.name).setDescription(description);
   if (color !== undefined) embed.setColor(color);
@@ -71,6 +74,13 @@ export function buildItemEmbed(item: Item): EmbedBuilder {
       },
       { name: "Demand", value: `\`${demandBar(item.demand)}\`` },
     );
+
+  if (item.contains && item.contains.length > 0) {
+    embed.addFields({
+      name: "Includes",
+      value: item.contains.map((c) => `• ${c}`).join("\n"),
+    });
+  }
 
   const meta: string[] = [];
   if (item.origin) meta.push(`**Origin:** ${item.origin}`);

@@ -21,6 +21,7 @@ export interface Item {
   rangeHigh?: number;
   flippability?: string;
   sourceUrl?: string;
+  contains?: string[];
 }
 
 export interface Dataset {
