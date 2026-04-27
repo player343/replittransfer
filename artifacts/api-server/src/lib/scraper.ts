@@ -1,5 +1,6 @@
 import { logger } from "./logger";
 import type { Item, Trend } from "./values";
+import { loadFandomTypes, lookupFandomType } from "./fandom-types";
 
 const BASE_URL = "https://supremevalues.com";
 const USER_AGENT =
@@ -63,10 +64,19 @@ const GUN_SUFFIX_RE = /(gun|blaster|cannon|launcher|rifle|pistol|shotgun|flameth
 const GUN_NAME_RE =
   /\b(luger|lugar|tides|splitter|patriot|bioblaster|sanic|photon|pixel|pearl|laser|bow|saber|sharkblaster|spider|ginger|fang|festive|slasher|riddlebox|chocopop|plasmaray|plasmaspark|plasmablast)\b/i;
 
-function inferType(name: string, imageUrl: string | null, defaultType: CategoryConfig["defaultType"]): string {
+function inferType(
+  name: string,
+  imageUrl: string | null,
+  defaultType: CategoryConfig["defaultType"],
+  fandomLookup: Map<string, "Gun" | "Knife">,
+): string {
   if (defaultType === "Pet") return "Pet";
   if (defaultType === "Set") return "Set";
   if (defaultType === "Misc") return "Misc";
+  // Authoritative source: MM2 fandom wiki categories.
+  const fandom = lookupFandomType(fandomLookup, name);
+  if (fandom) return fandom;
+  // Fallback heuristic for items missing from fandom (e.g. brand-new drops).
   const haystack = `${name} ${imageUrl ?? ""}`.toLowerCase();
   if (GUN_SUFFIX_RE.test(name) || GUN_NAME_RE.test(haystack)) return "Gun";
   return "Knife";
@@ -170,7 +180,10 @@ function parseRow(rowHtml: string): ParsedRow | null {
   };
 }
 
-async function fetchCategory(cat: CategoryConfig): Promise<Item[]> {
+async function fetchCategory(
+  cat: CategoryConfig,
+  fandomLookup: Map<string, "Gun" | "Knife">,
+): Promise<Item[]> {
   const url = `${BASE_URL}/mm2/${cat.slug}`;
   const res = await fetch(url, {
     headers: { "User-Agent": USER_AGENT, Accept: "text/html" },
@@ -191,7 +204,7 @@ async function fetchCategory(cat: CategoryConfig): Promise<Item[]> {
     const imageUrl = cat.tier === "Set" ? undefined : r.imageUrl ?? undefined;
     items.push({
       name: r.name,
-      type: inferType(r.name, r.imageUrl, cat.defaultType),
+      type: inferType(r.name, r.imageUrl, cat.defaultType, fandomLookup),
       tier: cat.tier,
       value: r.value,
       demand: r.demand ?? 0,
@@ -225,9 +238,11 @@ export async function scrapeAll(): Promise<ScrapeResult> {
   const perCategory: Record<string, number> = {};
   const errors: { slug: string; error: string }[] = [];
 
+  const fandomLookup = await loadFandomTypes();
+
   for (const cat of CATEGORIES) {
     try {
-      const items = await fetchCategory(cat);
+      const items = await fetchCategory(cat, fandomLookup);
       all.push(...items);
       perCategory[cat.slug] = items.length;
       logger.info(

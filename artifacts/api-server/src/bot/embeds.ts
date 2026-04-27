@@ -53,10 +53,10 @@ export function buildItemEmbed(item: Item): EmbedBuilder {
     ? `${TREND_ICON[item.trend]} ${item.stability}`
     : `${TREND_ICON[item.trend]} ${item.trend}`;
 
-  // Only show the type label when it's meaningful (Pet/Set/Misc come straight
-  // from the website's category). Knife/Gun is heuristically inferred and
-  // unreliable, so we omit it rather than show wrong info.
-  const showType = ["Pet", "Set", "Misc"].includes(item.type) && item.type.toLowerCase() !== item.rarity.toLowerCase();
+  // Show the type label when it adds info beyond the rarity (avoids
+  // duplicates like "Set • Set" or "Pet • Pet"). Gun/Knife data is sourced
+  // from the MM2 fandom wiki, with a heuristic fallback for new items.
+  const showType = item.type.toLowerCase() !== item.rarity.toLowerCase();
   const description = showType
     ? `**${item.rarity}** • ${item.type}`
     : `**${item.rarity}**`;
